@@ -28,19 +28,21 @@ const ASSETS = {
   friendsBg: "assets/friends_bg.jpg", // friends 배경 (랭킹 판 포함)
   howtoCard: "assets/howto_card.png", // how to use 안내문
   heartSmall: "assets/heart_small.png", // 떠다니는 작은 하트
-  heartMask: "assets/heart_mask.png", // 랭킹 하트 모양
-  rankOver1: "assets/rank_over_1.png", // 1st 글자 (사진 위에 올라감)
-  rankOver2: "assets/rank_over_2.png", // 2nd
-  rankOver3: "assets/rank_over_3.png", // 3rd
+  heartMask: "assets/heart_mask.png", // 랭킹 하트 모양 (사진 자르는 틀)
+  label1: "assets/label_1st.png", // 1st 글자 (사진 위에 올라감)
+  label2: "assets/label_2nd.png", // 2nd
+  label3: "assets/label_3rd.png", // 3rd
+  photoFrame: "assets/photo_frame.png", // 민트 사진 칸 테두리
+  heartBadge: "assets/heart_badge.png", // friends 카드의 작은 점수 하트
 };
 
 /* ---------- 2. 레이아웃 (1449x2576 기준) ---------- */
 const L = {
   main: {
-    collect: { x: 147, y: 654, w: 1155, h: 1167 },
-    my: { x: 63, y: 1691, w: 408, h: 412 },
-    howto: { x: 966, y: 1691, w: 409, h: 412 },
-    friends: { x: 515, y: 2026, w: 408, h: 411 },
+    collect: { x: 99, y: 605, w: 1254, h: 1268 },
+    my: { x: 53, y: 1681, w: 429, h: 435 },
+    howto: { x: 956, y: 1681, w: 430, h: 435 },
+    friends: { x: 504, y: 2016, w: 430, h: 435 },
   },
   camera: {
     view: { x: 70, y: 420, w: 1309, h: 1750, r: 70 }, // 카메라 영상 = 사진 영역
@@ -77,10 +79,16 @@ const L = {
     clipLeft: 725,
     border: [3, 4, 4, 3, 2],
     rank: [
-      { x: 59, y: 828 },
-      { x: 58, y: 1492 },
-      { x: 59, y: 2140 },
-    ],
+      { x: 42, y: 812 },
+      { x: 43, y: 1479 },
+      { x: 43, y: 2145 },
+    ], // 랭킹 하트 (흰 테두리 포함) 위치
+    labels: [
+      { x: 39, y: 723 },
+      { x: 398, y: 1440 },
+      { x: 79, y: 2108 },
+    ], // 1st, 2nd, 3rd 글자 위치
+    badge: { dx: 279, dy: 464 }, // 카드 왼쪽 위에서 점수 하트까지
   },
   // how to use 안내문: 멈추는 위치(가운데 cx, cy), 너비, 기울기(도)
   howto: {
@@ -1047,7 +1055,7 @@ function drawFriends() {
       const it = friendItems && friendItems[i];
       photoCard(r, f.card.r, f.border, it);
       if (it) {
-        scoreHeart(r.x + r.w - 87, r.y + r.h - 89, 128, it.score);
+        scoreHeart(r.x + f.badge.dx, r.y + f.badge.dy, it.score);
         namePill(it.name, r.x + 18, r.y + 18, 78);
       }
     }
@@ -1061,8 +1069,8 @@ function drawFriends() {
     const mw = img.heartMask.width,
       mh = img.heartMask.height;
     if (hp) ctx.drawImage(hp, pos.x, pos.y, mw, mh);
-    const over = img["rankOver" + (i + 1)];
-    if (over) image(over, pos.x, pos.y);
+    const lab = img["label" + (i + 1)];
+    if (lab) image(lab, f.labels[i].x, f.labels[i].y);
     scoreOutline(it.score, pos.x + mw / 2, pos.y + mh * 0.58, 96);
     namePill(it.name, pos.x + mw / 2 - 90, pos.y + mh * 0.68, 76, true);
   });
@@ -1195,18 +1203,17 @@ function loadThumb(it) {
   });
 }
 
-// 민트 칸 + 줄무늬 테두리 (사진이 있으면 사진으로 채움)
+// 민트 사진 칸 (일러스트 테두리 이미지) + 사진
+// 테두리 이미지는 my 칸(465x698) 기준이라 friends 칸은 비율대로 줄여서 그림
 function photoCard(r, radius, widths, it) {
-  const cols = ["#FFFFFF", "#E8A8E5", "#CFEBFF", "#8ED9C4", "#FFFFFF"];
-  let e = widths.reduce((a, b) => a + b, 0);
-  noStroke();
-  for (let k = 0; k < widths.length; k++) {
-    fill(cols[k]);
-    rect(r.x - e, r.y - e, r.w + 2 * e, r.h + 2 * e, radius + e);
-    e -= widths[k];
+  const k = r.w / L.my.slot.w;
+  const fr = img.photoFrame;
+  if (fr) image(fr, r.x - 23 * k, r.y - 24 * k, fr.width * k, fr.height * k);
+  else {
+    noStroke();
+    fill(C.mint);
+    rect(r.x, r.y, r.w, r.h, radius);
   }
-  fill(C.mint);
-  rect(r.x, r.y, r.w, r.h, radius);
   const th = it && thumbs[it.id];
   if (th) imageCover(th, r.x, r.y, r.w, r.h, radius);
 }
@@ -1242,12 +1249,11 @@ function heartPhoto(it) {
 }
 
 // 작은 하트 + 점수 (friends 카드 오른쪽 아래)
-function scoreHeart(x, y, size, score) {
-  const ctx = drawingContext;
-  if (tinted.white)
-    ctx.drawImage(tinted.white, x - 6, y - 6, size + 12, size + 12);
-  if (tinted.pink) ctx.drawImage(tinted.pink, x, y, size, size);
-  scoreOutline(score, x + size / 2, y + size * 0.45, size * 0.36);
+function scoreHeart(x, y, score) {
+  const b = img.heartBadge;
+  if (!b) return;
+  image(b, x, y);
+  scoreOutline(score, x + b.width / 2, y + b.height * 0.44, 46);
 }
 
 function makeTintedHearts() {

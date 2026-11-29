@@ -131,26 +131,19 @@ const FLOATERS = 9; // 떠다니는 하트 개수
 
 // 카메라가 안 켜질 때 보여줄 짧은 안내 [큰 글씨, 작은 글씨]
 const CAM_MSG = {
-  NotAllowedError: [
-    "카메라 권한이 꺼져 있어요",
-    "브라우저 설정에서 허용한 뒤 화면을 눌러주세요",
-  ],
-  NotFoundError: ["카메라를 찾을 수 없어요", "화면을 눌러 다시 시도"],
-  NotReadableError: [
-    "다른 앱이 카메라를 쓰고 있어요",
-    "그 앱을 닫고 화면을 눌러주세요",
-  ],
-  inapp: [
-    "Safari나 Chrome에서 열어주세요",
-    "앱 안의 브라우저는 카메라가 막혀 있어요",
-  ],
-  http: ["https 주소로 열어주세요", "http 주소에서는 카메라가 막혀 있어요"],
-  unsupported: [
-    "카메라를 지원하지 않는 브라우저예요",
-    "Safari나 Chrome에서 열어주세요",
-  ],
-  error: ["카메라를 켤 수 없어요", "화면을 눌러 다시 시도"],
+  NotAllowedError: ["camera is off", "allow camera in settings, then tap ♡"],
+  NotFoundError: ["no camera found", "tap to try again ♡"],
+  NotReadableError: ["camera is busy", "close the other app, then tap ♡"],
+  inapp: ["open in Safari or Chrome", "in-app browsers block the camera"],
+  http: ["open with https://", "camera only works on https"],
+  unsupported: ["camera not supported", "open in Safari or Chrome"],
+  error: ["camera error", "tap to try again ♡"],
 };
+
+// 안내 글씨 서체 (그래픽처럼 좁은 헬베티카 볼드)
+const FONT =
+  '"HelveticaNeue-CondensedBold", "Helvetica Neue Condensed Bold", "Helvetica Neue", Helvetica, "Arial Narrow", Arial, sans-serif';
+const FONT_TEXT = '"Helvetica Neue", Helvetica, Arial, sans-serif'; // 코멘트 내용 (한글 포함)
 
 /* ---------- 상태 ---------- */
 let img = {}; // 불러온 그래픽
@@ -215,6 +208,8 @@ let uploading = false;
 let detailItem = null;
 let detailFrom = "my";
 let delArmed = false;
+let comments = null; // 지금 보고 있는 사진의 코멘트 (null이면 불러오는 중)
+let commentToken = 0;
 
 let howto = { state: "closed", t0: 0 }; // closed | opening | open | closing
 let floaters = [];
@@ -447,18 +442,14 @@ function drawCamera() {
       noStroke();
       fill(255, 236, 248);
       rect(v.x, v.y, v.w, v.h);
-      fill(C.pink);
-      textAlign(CENTER, CENTER);
-      textFont("Oswald");
+      const cx = v.x + v.w / 2,
+        cy = v.y + v.h / 2;
       if (camError) {
         const msg = CAM_MSG[camError] || CAM_MSG.error;
-        textSize(64);
-        text(msg[0], v.x + v.w / 2, v.y + v.h / 2 + 150);
-        textSize(40);
-        text(msg[1], v.x + v.w / 2, v.y + v.h / 2 + 240);
+        cuteText(msg[0], cx, cy + 150, 96);
+        cuteText(msg[1], cx, cy + 260, 50, { fill: C.pink, stroke: null });
       } else {
-        textSize(60);
-        text("· · ·", v.x + v.w / 2, v.y + v.h / 2 + 170);
+        cuteText("loading camera ♡", cx, cy + 170, 80);
       }
     }
   });
@@ -806,7 +797,7 @@ function isHeartDrawing(pts) {
 /* ---------- 촬영 ---------- */
 function takePhoto(mark) {
   if (!camReady || !videoEl) {
-    toast("카메라 준비 중");
+    toast("camera loading ♡");
     return;
   }
   const v = camView();
@@ -938,7 +929,7 @@ function saveCurrent() {
     .catch((err) => {
       console.warn("upload error:", err);
       uploading = false;
-      toast("upload ✕");
+      toast("upload failed ✕");
     });
 }
 
@@ -960,7 +951,7 @@ function openMy() {
       console.warn(err);
       if (token === loadToken) {
         myItems = [];
-        toast("load ✕");
+        toast("load failed ✕");
       }
     });
 }
@@ -1040,7 +1031,7 @@ function openFriends() {
       console.warn(err);
       if (token === loadToken) {
         friendItems = [];
-        toast("load ✕");
+        toast("load failed ✕");
       }
     });
 }
@@ -1142,6 +1133,7 @@ function openDetail(it, from) {
   const keep = scrollY;
   goto("detail");
   scrollY = keep;
+  loadComments(it);
 }
 
 function backFromDetail() {
@@ -1174,7 +1166,9 @@ function drawDetail() {
   fill(C.white);
   rect(c.x + 20, c.y + 45, c.w - 40, c.h - 90, 40);
   scoreOutline(it.score, c.x + c.w / 2, c.y + c.h / 2, 150);
+  drawComments();
   namePill(it.name, 90, 2080, 80);
+  commentButton();
 
   const mine = it.uid === ME.uid;
   if (mine) {
@@ -1193,14 +1187,17 @@ function drawDetail() {
 }
 
 function detailButtons() {
-  const list = [{ c: L.bar.left, fn: () => backFromDetail() }];
+  const list = [
+    { c: L.bar.left, fn: () => backFromDetail() },
+    { r: COMMENT.btn, fn: () => writeComment() },
+  ];
   if (detailItem && detailItem.uid === ME.uid) {
     list.push({
       c: L.bar.right,
       fn: () => {
         if (!delArmed) {
           delArmed = true;
-          toast("한 번 더 누르면 삭제");
+          toast("tap again to delete");
           return;
         }
         const it = detailItem;
@@ -1213,7 +1210,7 @@ function detailButtons() {
           .catch((err) => {
             console.warn(err);
             uploading = false;
-            toast("delete ✕");
+            toast("delete failed ✕");
           });
       },
     });
@@ -1351,7 +1348,145 @@ function drawFloaters() {
 /* =========================================================
    이름 입력
    ========================================================= */
-function askName(done) {
+/* =========================================================
+   코멘트 : 사진 크게 보기 화면에서 달기
+   무슨 말을 남겨도 끝에 ♡가 붙어요 (말을 예쁘게!)
+   ========================================================= */
+const COMMENT = {
+  btn: { x: 1000, y: 2075, w: 360, h: 92 }, // "코멘트 ♡" 버튼
+  bottom: 2050, // 코멘트 말풍선이 쌓이는 맨 아래 y
+  x: 90,
+  maxW: 1270,
+  size: 44, // 글자 크기
+  show: 5, // 화면에 보이는 최근 코멘트 수
+  max: 30, // 한 코멘트 최대 글자 수
+};
+
+// 말 끝에 하트 붙이기
+function prettyComment(text) {
+  let t = String(text || "")
+    .trim()
+    .replace(/\s+/g, " ");
+  t = t.replace(/[♡♥❤️💗💕💖\s]+$/u, ""); // 이미 붙은 하트는 정리하고
+  return t + " ♡"; // 하트 하나로 마무리
+}
+
+function loadComments(it) {
+  comments = null;
+  const token = ++commentToken;
+  DB.commentsFor(it.id)
+    .then((arr) => {
+      if (token === commentToken) comments = arr;
+    })
+    .catch((err) => {
+      console.warn(err);
+      if (token === commentToken) comments = [];
+    });
+}
+
+function writeComment() {
+  if (!detailItem) return;
+  if (!ME.name) {
+    askName(() => writeComment());
+    return;
+  }
+  askText("say something sweet ♡", COMMENT.max, (text) => {
+    if (!text.trim()) return;
+    const it = detailItem;
+    const doc = {
+      photoId: it.id,
+      uid: ME.uid,
+      name: ME.name,
+      text: prettyComment(text),
+      t: Date.now(),
+    };
+    // 화면에 먼저 보여 주고 저장
+    comments = (comments || []).concat([doc]);
+    DB.addComment(doc).catch((err) => {
+      console.warn(err);
+      toast("comment failed ✕");
+    });
+  });
+}
+
+function commentButton() {
+  const b = COMMENT.btn;
+  const ctx = drawingContext;
+  stripePill(ctx, b.x, b.y, b.w, b.h);
+  cuteText("comment ♡", b.x + b.w / 2, b.y + b.h / 2 + 3, 52, {
+    fill: C.pink,
+    stroke: null,
+  });
+  pressRect(b);
+}
+
+// 최근 코멘트를 말풍선으로 아래에서 위로 쌓기
+function drawComments() {
+  if (!comments) return;
+  const ctx = drawingContext;
+  const list = comments.slice(-COMMENT.show);
+  const fs = COMMENT.size;
+  const h = fs * 1.9;
+  let y = COMMENT.bottom - h;
+  ctx.save();
+  ctx.textBaseline = "middle";
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i];
+    const name = (c.name || "?") + "  ";
+    ctx.font = `bold ${fs * 1.1}px ${FONT}`;
+    const nw = ctx.measureText(name).width;
+    ctx.font = `${fs}px ${FONT_TEXT}`;
+    let body = c.text || "";
+    while (
+      nw + ctx.measureText(body).width + fs * 1.4 > COMMENT.maxW &&
+      body.length > 2
+    )
+      body = body.slice(0, -3) + "… ♡";
+    const w = nw + ctx.measureText(body).width + fs * 1.4;
+    // 말풍선 (그래픽처럼 흰·민트·하늘·연보라 줄무늬 테두리)
+    stripePill(ctx, COMMENT.x, y, w, h, 0.94);
+    // 이름 + 내용
+    ctx.font = `bold ${fs * 1.1}px ${FONT}`;
+    ctx.fillStyle = C.pink;
+    ctx.fillText(name, COMMENT.x + fs * 0.7, y + h / 2);
+    ctx.font = `${fs}px ${FONT_TEXT}`;
+    ctx.fillStyle = C.ink;
+    ctx.fillText(body, COMMENT.x + fs * 0.7 + nw, y + h / 2);
+    y -= h + 26;
+  }
+  ctx.restore();
+  if (comments.length > COMMENT.show)
+    cuteText(`♡ ${comments.length} comments`, COMMENT.x + 10, y + h / 2, 58, {
+      align: "left",
+    });
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  r = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+// 입력 창 (닉네임·코멘트) — 그래픽처럼 줄무늬 테두리 + 좁은 헬베티카
+const STRIPES =
+  "0 0 0 3px #fff, 0 0 0 7px #8ED9C4, 0 0 0 11px #CFEBFF, 0 0 0 15px #E8A8E5";
+const CSS_FONT =
+  '"HelveticaNeue-CondensedBold", "Helvetica Neue", Helvetica, "Arial Narrow", Arial, sans-serif';
+
+function askBox({
+  placeholder,
+  value = "",
+  maxLen,
+  hint,
+  button,
+  done,
+  required,
+}) {
   const wrap = document.createElement("div");
   Object.assign(wrap.style, {
     position: "fixed",
@@ -1361,70 +1496,112 @@ function askName(done) {
     flexDirection: "column",
     alignItems: "center",
     justifyContent: "center",
-    gap: "16px",
-    background: "rgba(253,212,242,0.94)",
+    gap: "26px",
+    background: "rgba(253,212,242,0.95)",
+    fontFamily: CSS_FONT,
+    fontStretch: "condensed",
   });
   const input = document.createElement("input");
   input.type = "text";
-  input.maxLength = 12;
-  input.placeholder = "nickname";
-  input.value = ME.name || "";
+  input.maxLength = maxLen;
+  input.placeholder = placeholder;
+  input.value = value;
   Object.assign(input.style, {
-    font: "bold 20px sans-serif",
+    font: `700 20px ${CSS_FONT}`,
+    fontStretch: "condensed",
     textAlign: "center",
-    width: "64vw",
+    width: "70vw",
     padding: "14px 20px",
-    border: "2px solid #FF0090",
+    border: "none",
     borderRadius: "999px",
     outline: "none",
-    color: "#2B1A22",
+    color: "#FF0090",
     background: "#fff",
+    boxShadow: STRIPES,
+  });
+  const hintEl = document.createElement("div");
+  hintEl.textContent = hint || "";
+  Object.assign(hintEl.style, {
+    font: `700 15px ${CSS_FONT}`,
+    fontStretch: "condensed",
+    color: "#FF0090",
+    letterSpacing: "0.02em",
   });
   const ok = document.createElement("button");
-  ok.textContent = "OK ♡";
+  ok.textContent = button;
   Object.assign(ok.style, {
-    font: "bold 18px Oswald, sans-serif",
-    padding: "12px 36px",
+    font: `700 22px ${CSS_FONT}`,
+    fontStretch: "condensed",
+    padding: "12px 40px",
     border: "none",
     borderRadius: "999px",
     background: "#FF0090",
     color: "#fff",
+    boxShadow: STRIPES,
   });
   const cancel = document.createElement("button");
   cancel.textContent = "✕";
   Object.assign(cancel.style, {
     position: "absolute",
-    top: "20px",
-    right: "20px",
+    top: "24px",
+    right: "24px",
     width: "44px",
     height: "44px",
     border: "none",
     borderRadius: "50%",
-    background: "#fff",
-    color: "#FF0090",
-    font: "bold 18px sans-serif",
+    background: "#FF0090",
+    color: "#fff",
+    font: `700 18px ${CSS_FONT}`,
   });
   const submit = () => {
     const v = input.value.trim();
-    if (!v) {
+    if (required && !v) {
       input.focus();
       return;
     }
-    ME.name = v;
-    try {
-      localStorage.setItem("cc.name", v);
-    } catch (e) {}
     wrap.remove();
-    done && done();
+    done && done(v);
   };
   ok.onclick = submit;
   cancel.onclick = () => wrap.remove();
   input.onkeydown = (e) => {
     if (e.key === "Enter") submit();
   };
-  wrap.append(input, ok, cancel);
+  wrap.append(input);
+  if (hint) wrap.append(hintEl);
+  wrap.append(ok, cancel);
   document.body.appendChild(wrap);
   setTimeout(() => input.focus(), 50);
+}
+
+// 코멘트 입력
+function askText(placeholder, maxLen, done) {
+  askBox({
+    placeholder,
+    maxLen,
+    hint: "every comment ends with a ♡",
+    button: "send ♡",
+    done,
+  });
+}
+
+// 닉네임 입력
+function askName(done) {
+  askBox({
+    placeholder: "your nickname",
+    value: ME.name || "",
+    maxLen: 12,
+    hint: "friends will see this name ♡",
+    button: "OK ♡",
+    required: true,
+    done: (v) => {
+      ME.name = v;
+      try {
+        localStorage.setItem("cc.name", v);
+      } catch (e) {}
+      done && done();
+    },
+  });
 }
 
 /* =========================================================
@@ -1525,6 +1702,33 @@ const DB = {
       "photos",
       this._local("photos").filter((p) => p.id !== id),
     );
+  },
+
+  // 코멘트 (photos와 따로 comments 모음에 저장)
+  commentsFor(photoId) {
+    if (this.fs) {
+      return this.fs
+        .collection("comments")
+        .where("photoId", "==", photoId)
+        .get()
+        .then((snap) =>
+          snap.docs
+            .map((d) => ({ id: d.id, ...d.data() }))
+            .sort((a, b) => a.t - b.t),
+        );
+    }
+    return Promise.resolve(
+      this._local("comments")
+        .filter((c) => c.photoId === photoId)
+        .sort((a, b) => a.t - b.t),
+    );
+  },
+
+  addComment(doc) {
+    if (this.fs) return this.fs.collection("comments").add(doc);
+    const arr = this._local("comments");
+    arr.push({ id: "c" + Date.now(), ...doc });
+    return this._save("comments", arr);
   },
 
   _local(key) {
@@ -1940,19 +2144,22 @@ function drawIndicator(r, t) {
 
 // 누가 찍었는지 이름표
 function namePill(name, x, y, h, centered) {
-  push();
-  textFont("sans-serif");
-  textStyle(BOLD);
-  textSize(h * 0.48);
-  const tw = textWidth(name || "?") + h * 0.8;
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.font = `bold ${h * 0.6}px ${FONT}`;
+  const tw = ctx.measureText(name || "?").width + h * 0.9;
   if (centered) x = x + 90 - tw / 2;
-  noStroke();
-  fill(255, 235);
-  rect(x, y, tw, h, h / 2);
-  fill(C.pink);
-  textAlign(CENTER, CENTER);
-  text(name || "?", x + tw / 2, y + h * 0.5);
-  pop();
+  ctx.fillStyle = "rgba(255,255,255,0.95)";
+  ctx.strokeStyle = C.pink;
+  ctx.lineWidth = 3;
+  roundRectPath(ctx, x, y, tw, h, h / 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = C.pink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(name || "?", x + tw / 2, y + h * 0.53);
+  ctx.restore();
 }
 
 function loadingDots(cx, cy) {
@@ -1979,16 +2186,59 @@ function toast(msg) {
 function drawToast() {
   if (toastT <= 0) return;
   toastT--;
-  const a = Math.min(1, toastT / 20) * 255;
+  const a = Math.min(1, toastT / 20);
   const y =
     scene === "camera" || scene === "review" || scene === "detail" ? 1830 : 330;
-  textFont("Oswald");
-  textSize(64);
-  const tw = textWidth(toastMsg) + 120;
-  noStroke();
-  fill(255, 0, 144, a);
-  rect(W / 2 - tw / 2, y, tw, 120, 60);
-  fill(255, a);
-  textAlign(CENTER, CENTER);
-  text(toastMsg, W / 2, y + 56);
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.globalAlpha = a;
+  ctx.font = `bold 66px ${FONT}`;
+  const tw = ctx.measureText(toastMsg).width + 120;
+  stripePill(ctx, W / 2 - tw / 2, y, tw, 120);
+  ctx.restore();
+  ctx.save();
+  ctx.globalAlpha = a;
+  cuteText(toastMsg, W / 2, y + 63, 66, { fill: C.pink, stroke: null });
+  ctx.restore();
+}
+
+// 그래픽 느낌 글씨: 좁은 헬베티카 볼드, 흰 글씨 + 얇은 분홍 테두리
+function cuteText(str, x, y, size, opt = {}) {
+  const ctx = drawingContext;
+  const fillCol = opt.fill || C.white;
+  const strokeCol = opt.stroke === undefined ? C.pink : opt.stroke;
+  ctx.save();
+  ctx.font = `bold ${size}px ${FONT}`;
+  ctx.textAlign = opt.align || "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  if (strokeCol) {
+    ctx.lineWidth = Math.max(4, size * 0.08);
+    ctx.strokeStyle = strokeCol;
+    ctx.strokeText(str, x, y);
+  }
+  ctx.fillStyle = fillCol;
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+// 그래픽 느낌 알약 모양: 흰 바탕 + 민트·하늘·연보라 줄무늬 테두리
+function stripePill(ctx, x, y, w, h, alpha = 1) {
+  const rings = [
+    ["#E8A8E5", 13],
+    ["#CFEBFF", 9],
+    ["#8ED9C4", 5],
+    ["#FFFFFF", 2],
+  ];
+  ctx.save();
+  for (const [col, e] of rings) {
+    ctx.fillStyle = col;
+    roundRectPath(ctx, x - e, y - e, w + 2 * e, h + 2 * e, h / 2 + e);
+    ctx.fill();
+  }
+  ctx.globalAlpha *= alpha;
+  ctx.fillStyle = "#FFFFFF";
+  roundRectPath(ctx, x, y, w, h, h / 2);
+  ctx.fill();
+  ctx.restore();
 }

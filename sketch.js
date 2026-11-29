@@ -1806,15 +1806,102 @@ function askName(done) {
     required: true,
     cancelable: !!done, // 처음 켤 때는 닉네임을 꼭 정해야 해요
     done: (v) => {
-      ME.name = v;
-      userNames[ME.uid] = v;
-      try {
-        localStorage.setItem("cc.name", v);
-      } catch (e) {}
-      DB.saveUser(ME.uid, v).catch((err) => console.warn(err));
-      done && done();
+      // 이미 있는 닉네임이면 "그 사람 맞아요?" 물어보고 같은 계정으로 이어 줌
+      // (Safari / 홈 화면 앱 / 다른 폰에서 들어와도 같은 사람으로)
+      DB.findUserByName(v)
+        .catch(() => null)
+        .then((u) => {
+          if (u && u.uid !== ME.uid) {
+            askYesNo({
+              title: `are you ${v}?♡`,
+              hint: "this nickname is already here",
+              yes: "yes, it's me♡",
+              no: "no, pick another",
+              onYes: () => {
+                setMyId(u.uid, v);
+                done && done();
+              },
+              onNo: () => askName(done),
+            });
+          } else {
+            setMyId(ME.uid, v);
+            done && done();
+          }
+        });
     },
   });
+}
+
+// 내 아이디·닉네임 저장
+function setMyId(uid, name) {
+  ME.uid = uid;
+  ME.name = name;
+  userNames[uid] = name;
+  try {
+    localStorage.setItem("cc.uid", uid);
+    localStorage.setItem("cc.name", name);
+  } catch (e) {}
+  DB.saveUser(uid, name).catch((err) => console.warn(err));
+  // 보던 화면이 my / friends 면 내 사진 기준으로 다시 불러오기
+  if (scene === "my") openMy();
+  if (scene === "friends") openFriends();
+}
+
+// 예 / 아니오 창 (입력창과 같은 스타일)
+function askYesNo({ title, hint, yes, no, onYes, onNo }) {
+  const wrap = document.createElement("div");
+  Object.assign(wrap.style, {
+    position: "fixed",
+    inset: "0",
+    zIndex: "11",
+    display: "flex",
+    flexDirection: "column",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: "26px",
+    background: "rgba(253,212,242,0.97)",
+    fontFamily: CSS_FONT,
+    fontStretch: "condensed",
+  });
+  const t = document.createElement("div");
+  t.textContent = title;
+  Object.assign(t.style, {
+    font: `700 40px ${CSS_FONT}`,
+    fontStretch: "condensed",
+    color: "#fff",
+    WebkitTextStroke: "1.5px #FF0090",
+    textAlign: "center",
+    padding: "0 20px",
+  });
+  const h = document.createElement("div");
+  h.textContent = hint;
+  Object.assign(h.style, {
+    font: `700 15px ${CSS_FONT}`,
+    fontStretch: "condensed",
+    color: "#FF0090",
+  });
+  const mk = (label, filled, fn) => {
+    const b = document.createElement("button");
+    b.textContent = label;
+    Object.assign(b.style, {
+      font: `700 22px ${CSS_FONT}`,
+      fontStretch: "condensed",
+      padding: "12px 34px",
+      border: "none",
+      borderRadius: "999px",
+      background: filled ? "#FF0090" : "#fff",
+      color: filled ? "#fff" : "#FF0090",
+      boxShadow: STRIPES,
+      minWidth: "60vw",
+    });
+    b.onclick = () => {
+      wrap.remove();
+      fn && fn();
+    };
+    return b;
+  };
+  wrap.append(t, h, mk(yes, true, onYes), mk(no, false, onNo));
+  document.body.appendChild(wrap);
 }
 
 // 앱을 켤 때 닉네임 맞추기
@@ -1963,6 +2050,20 @@ const DB = {
         .get()
         .then((snap) => snap.docs.map((d) => d.data()));
     return Promise.resolve(this._local("users"));
+  },
+
+  // 같은 닉네임을 가진 사람 찾기
+  findUserByName(name) {
+    if (this.fs)
+      return this.fs
+        .collection("users")
+        .where("name", "==", name)
+        .limit(1)
+        .get()
+        .then((snap) => (snap.empty ? null : snap.docs[0].data()));
+    return Promise.resolve(
+      this._local("users").find((u) => u.name === name) || null,
+    );
   },
 
   getUser(uid) {

@@ -1555,7 +1555,7 @@ function prettyComment(text) {
     .trim()
     .replace(/\s+/g, " ");
   t = t.replace(/[♡♥❤️💗💕💖\s]+$/u, ""); // 이미 붙은 하트는 정리하고
-  return t + " ♡"; // 하트 하나로 마무리
+  return t + "♡"; // 하트 하나로 마무리
 }
 
 function loadComments(it) {
@@ -1577,7 +1577,7 @@ function writeComment() {
     askName(() => writeComment());
     return;
   }
-  askText("say something sweet ♡", COMMENT.max, (text) => {
+  askText("say something cute♡", COMMENT.max, (text) => {
     if (!text.trim()) return;
     const it = detailItem;
     const doc = {
@@ -1600,7 +1600,7 @@ function commentButton() {
   const b = COMMENT.btn;
   const ctx = drawingContext;
   stripePill(ctx, b.x, b.y, b.w, b.h);
-  cuteText("comment ♡", b.x + b.w / 2, b.y + b.h / 2 + 3, 52, {
+  cuteText("comment♡", b.x + b.w / 2, b.y + b.h / 2 + 3, 52, {
     fill: C.pink,
     stroke: null,
   });
@@ -1782,11 +1782,11 @@ function askBox({
 // 코멘트 입력
 function askText(placeholder, maxLen, done) {
   askBox({
-    title: "comment ♡",
+    title: "comment♡",
     placeholder,
     maxLen,
     hint: "every comment ends with a ♡",
-    button: "send ♡",
+    button: "send♡",
     done,
   });
 }
@@ -1795,14 +1795,14 @@ function askText(placeholder, maxLen, done) {
 // 닉네임 입력 (코멘트 창과 헷갈리지 않게 제목·안내를 따로)
 function askName(done) {
   askBox({
-    title: "nickname ♡",
-    placeholder: "ex. 리락이",
+    title: "nickname♡",
+    placeholder: "What's your name?",
     value: ME.name || "",
     maxLen: 12,
     hint: done
-      ? "first, your nickname ♡"
-      : "welcome! friends will see this name ♡",
-    button: done ? "next ♡" : "start ♡",
+      ? "first, your nickname♡"
+      : "welcome! friends will see this name♡",
+    button: done ? "next♡" : "start♡",
     required: true,
     cancelable: !!done, // 처음 켤 때는 닉네임을 꼭 정해야 해요
     done: (v) => {

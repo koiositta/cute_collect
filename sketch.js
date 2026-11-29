@@ -102,6 +102,21 @@ const L = {
   },
 };
 
+/* ---------- 그래픽 크기 (대지 좌표) ----------
+   파일 해상도와 상관없이 이 크기로 그려요.
+   (원본 300ppi 파일을 넣어도, 줄인 파일을 넣어도 똑같이 나옴) */
+const SIZE = {
+  photoFrame: { w: 513, h: 746 }, // my 사진 칸 테두리
+  heartBadge: { w: 137, h: 139 }, // friends 카드 점수 하트
+  rankHeart: { w: 656, h: 664 }, // 랭킹 하트 (사진이 들어가는 틀)
+  heartSmall: { w: 79, h: 53 }, // 떠다니는 하트
+  labels: [
+    { w: 348, h: 210 }, // 1st
+    { w: 282, h: 131 }, // 2nd
+    { w: 207, h: 103 }, // 3rd
+  ],
+};
+
 /* ---------- 3. 설정 ---------- */
 const LINE = {
   draw: 12, // 화면에 그리는 하트 선 (분홍)
@@ -1073,11 +1088,18 @@ function drawFriends() {
   rankItems.forEach((it, i) => {
     const pos = f.rank[i];
     const hp = heartPhoto(it);
-    const mw = img.heartMask.width,
-      mh = img.heartMask.height;
+    const mw = SIZE.rankHeart.w,
+      mh = SIZE.rankHeart.h;
     if (hp) ctx.drawImage(hp, pos.x, pos.y, mw, mh);
     const lab = img["label" + (i + 1)];
-    if (lab) image(lab, f.labels[i].x, f.labels[i].y);
+    if (lab)
+      image(
+        lab,
+        f.labels[i].x,
+        f.labels[i].y,
+        SIZE.labels[i].w,
+        SIZE.labels[i].h,
+      );
     scoreOutline(it.score, pos.x + mw / 2, pos.y + mh * 0.58, 96);
     namePill(it.name, pos.x + mw / 2 - 90, pos.y + mh * 0.68, 76, true);
   });
@@ -1099,8 +1121,8 @@ function tapFriends(p) {
     const box = {
       x: pos.x,
       y: pos.y,
-      w: img.heartMask.width,
-      h: img.heartMask.height,
+      w: SIZE.rankHeart.w,
+      h: SIZE.rankHeart.h,
     };
     if (inHeart(p, box)) return openDetail(rankItems[i], "friends");
   }
@@ -1215,7 +1237,14 @@ function loadThumb(it) {
 function photoCard(r, radius, widths, it) {
   const k = r.w / L.my.slot.w;
   const fr = img.photoFrame;
-  if (fr) image(fr, r.x - 23 * k, r.y - 24 * k, fr.width * k, fr.height * k);
+  if (fr)
+    image(
+      fr,
+      r.x - 23 * k,
+      r.y - 24 * k,
+      SIZE.photoFrame.w * k,
+      SIZE.photoFrame.h * k,
+    );
   else {
     noStroke();
     fill(C.mint);
@@ -1259,8 +1288,9 @@ function heartPhoto(it) {
 function scoreHeart(x, y, score) {
   const b = img.heartBadge;
   if (!b) return;
-  image(b, x, y);
-  scoreOutline(score, x + b.width / 2, y + b.height * 0.44, 46);
+  const bs = SIZE.heartBadge;
+  image(b, x, y, bs.w, bs.h);
+  scoreOutline(score, x + bs.w / 2, y + bs.h * 0.44, 46);
 }
 
 function makeTintedHearts() {
@@ -1306,8 +1336,8 @@ function drawFloaters() {
   if (!im) return;
   const t = millis() / 1000;
   for (const f of floaters) {
-    const w = im.width * s * f.size,
-      h = im.height * s * f.size;
+    const w = SIZE.heartSmall.w * s * f.size,
+      h = SIZE.heartSmall.h * s * f.size;
     f.y -= f.speed * (deltaTime / 16.7) * (height / 800);
     if (f.y < -h * 2) Object.assign(f, newFloater(height + h * 2));
     push();

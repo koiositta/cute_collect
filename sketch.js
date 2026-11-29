@@ -208,6 +208,8 @@ let uploading = false;
 let detailItem = null;
 let detailFrom = "my";
 let delArmed = false;
+let ratings = {}; // 사진 id → 친구들이 매긴 점수 목록
+let rateOpen = false; // 친구 사진에 점수 매기는 창이 열려 있는지
 let comments = null; // 지금 보고 있는 사진의 코멘트 (null이면 불러오는 중)
 let commentToken = 0;
 
@@ -364,6 +366,7 @@ function goto(next) {
   holdMs = 0;
   heartPt = null;
   delArmed = false;
+  rateOpen = false;
   scrollVel = 0;
   howto.state = "closed";
   fit();
@@ -941,8 +944,8 @@ function openMy() {
   scrollY = 0;
   goto("my");
   const token = ++loadToken;
-  DB.photosByUser(ME.uid)
-    .then((arr) => {
+  Promise.all([DB.photosByUser(ME.uid), loadRatings()])
+    .then(([arr]) => {
       if (token !== loadToken) return;
       myItems = arr;
       arr.forEach(loadThumb);
@@ -1019,13 +1022,17 @@ function openFriends() {
   scrollY = 0;
   goto("friends");
   const token = ++loadToken;
-  Promise.all([DB.recentPhotos(60), DB.bestPhotos(3)])
-    .then(([recent, best]) => {
+  Promise.all([DB.recentPhotos(200), loadRatings()])
+    .then(([recent]) => {
       if (token !== loadToken) return;
       friendItems = recent.filter((p) => p.uid !== ME.uid);
-      rankItems = best;
+      // 랭킹: 모두의 사진을 평균 점수 순으로
+      rankItems = recent
+        .slice()
+        .sort((a, b) => avgScore(b) - avgScore(a) || b.t - a.t)
+        .slice(0, 3);
       friendItems.forEach(loadThumb);
-      best.forEach(loadThumb);
+      rankItems.forEach(loadThumb);
     })
     .catch((err) => {
       console.warn(err);
@@ -1068,7 +1075,7 @@ function drawFriends() {
       const it = friendItems && friendItems[i];
       photoCard(r, f.card.r, f.border, it);
       if (it) {
-        scoreHeart(r.x + f.badge.dx, r.y + f.badge.dy, it.score);
+        scoreHeart(r.x + f.badge.dx, r.y + f.badge.dy, avgScore(it));
         namePill(it.name, r.x + 18, r.y + 18, 78);
       }
     }
@@ -1091,7 +1098,7 @@ function drawFriends() {
         SIZE.labels[i].w,
         SIZE.labels[i].h,
       );
-    scoreOutline(it.score, pos.x + mw / 2, pos.y + mh * 0.58, 96);
+    scoreOutline(avgScore(it), pos.x + mw / 2, pos.y + mh * 0.58, 96);
     namePill(it.name, pos.x + mw / 2 - 90, pos.y + mh * 0.68, 76, true);
   });
 
@@ -1136,6 +1143,117 @@ function openDetail(it, from) {
   loadComments(it);
 }
 
+/* =========================================================
+   친구 사진에 점수 매기기 → 평균 점수로 랭킹
+   평균 = (찍은 사람이 매긴 점수 + 친구들이 매긴 점수) ÷ 사람 수
+   한 사람은 사진 하나에 한 번만 매길 수 있고, 다시 매기면 바뀌어요
+   ========================================================= */
+const RATE = {
+  btn: { x: 610, y: 2075, w: 360, h: 92 }, // "rate ♡" 버튼
+  send: { x: 474, y: 2240, w: 500, h: 130 }, // 점수 창의 send 버튼
+  close: { x: 1300, y: 600, r: 70 }, // 점수 창 닫기 ✕
+};
+
+function loadRatings() {
+  return DB.allRatings()
+    .then((arr) => {
+      ratings = {};
+      for (const r of arr)
+        (ratings[r.photoId] = ratings[r.photoId] || []).push(r);
+    })
+    .catch((err) => console.warn(err));
+}
+
+function ratingCount(it) {
+  return 1 + (ratings[it.id] || []).filter((r) => r.uid !== it.uid).length;
+}
+
+function avgScore(it) {
+  const list = (ratings[it.id] || []).filter((r) => r.uid !== it.uid);
+  const sum = list.reduce((a, r) => a + r.score, it.score);
+  return Math.round(sum / (list.length + 1));
+}
+
+function myRatingOf(it) {
+  const r = (ratings[it.id] || []).find((r) => r.uid === ME.uid);
+  return r ? r.score : null;
+}
+
+function rateButton(it) {
+  const b = RATE.btn;
+  const mine = myRatingOf(it);
+  stripePill(drawingContext, b.x, b.y, b.w, b.h);
+  cuteText(
+    mine ? `rated ${mine} ♡` : "rate ♡",
+    b.x + b.w / 2,
+    b.y + b.h / 2 + 3,
+    52,
+    {
+      fill: C.pink,
+      stroke: null,
+    },
+  );
+  pressRect(b);
+}
+
+function openRate() {
+  if (!ME.name) {
+    askName(() => openRate());
+    return;
+  }
+  rating = myRatingOf(detailItem) || DEFAULT_SCORE;
+  rateOpen = true;
+}
+
+function drawRateBox(it) {
+  // 화면을 분홍으로 살짝 덮고 큰 숫자 + 점수 바 + send
+  noStroke();
+  fill(253, 212, 242, 215);
+  rect(-ox / s, -oy / s, width / s, height / s);
+  cuteText(`how cute is ${it.name || "this"}'s?`, W / 2, 1180, 84);
+  scoreOutline(rating, W / 2, 1560, 300);
+  scoreSlider(L.slider, rating);
+  const b = RATE.send;
+  stripePill(drawingContext, b.x, b.y, b.w, b.h);
+  cuteText("send ♡", b.x + b.w / 2, b.y + b.h / 2 + 4, 76, {
+    fill: C.pink,
+    stroke: null,
+  });
+  pressRect(b);
+  // 닫기 ✕
+  const c = RATE.close;
+  noStroke();
+  fill(C.pink);
+  circle(c.x, c.y, c.r * 1.6);
+  stroke(C.white);
+  strokeWeight(12);
+  strokeCap(ROUND);
+  line(c.x - 26, c.y - 26, c.x + 26, c.y + 26);
+  line(c.x + 26, c.y - 26, c.x - 26, c.y + 26);
+}
+
+function sendRating() {
+  const it = detailItem;
+  if (!it) return;
+  const doc = {
+    photoId: it.id,
+    uid: ME.uid,
+    name: ME.name,
+    score: rating,
+    t: Date.now(),
+  };
+  // 화면에 바로 반영
+  const list = (ratings[it.id] || []).filter((r) => r.uid !== ME.uid);
+  list.push(doc);
+  ratings[it.id] = list;
+  rateOpen = false;
+  toast(`rated ${rating} ♡`);
+  DB.setRating(doc).catch((err) => {
+    console.warn(err);
+    toast("rating failed ✕");
+  });
+}
+
 function backFromDetail() {
   const keep = scrollY;
   scene = detailFrom;
@@ -1165,12 +1283,20 @@ function drawDetail() {
   noStroke();
   fill(C.white);
   rect(c.x + 20, c.y + 45, c.w - 40, c.h - 90, 40);
-  scoreOutline(it.score, c.x + c.w / 2, c.y + c.h / 2, 150);
+  scoreOutline(avgScore(it), c.x + c.w / 2, c.y + c.h / 2, 150);
+  const n = ratingCount(it);
+  if (n > 1)
+    cuteText(`avg of ${n} ♡`, c.x + c.w - 40, c.y + c.h / 2 + 4, 40, {
+      fill: C.pink,
+      stroke: null,
+      align: "right",
+    });
   drawComments();
   namePill(it.name, 90, 2080, 80);
   commentButton();
 
   const mine = it.uid === ME.uid;
+  if (!mine) rateButton(it);
   if (mine) {
     // 오른쪽 동그라미에 삭제 표시
     const r = L.bar.right;
@@ -1184,13 +1310,21 @@ function drawDetail() {
   iconBack(L.bar.left);
   pressCircle(L.bar.left);
   if (mine) pressCircle(L.bar.right);
+  if (rateOpen) drawRateBox(it);
 }
 
 function detailButtons() {
+  if (rateOpen)
+    return [
+      { r: RATE.send, fn: () => sendRating() },
+      { c: RATE.close, fn: () => (rateOpen = false) },
+    ];
   const list = [
     { c: L.bar.left, fn: () => backFromDetail() },
     { r: COMMENT.btn, fn: () => writeComment() },
   ];
+  if (detailItem && detailItem.uid !== ME.uid)
+    list.push({ r: RATE.btn, fn: () => openRate() });
   if (detailItem && detailItem.uid === ME.uid) {
     list.push({
       c: L.bar.right,
@@ -1704,6 +1838,26 @@ const DB = {
     );
   },
 
+  // 친구들이 매긴 점수 (사진 id + 사람 id 로 한 개씩)
+  allRatings() {
+    if (this.fs)
+      return this.fs
+        .collection("ratings")
+        .get()
+        .then((snap) => snap.docs.map((d) => d.data()));
+    return Promise.resolve(this._local("ratings"));
+  },
+
+  setRating(doc) {
+    const id = doc.photoId + "_" + doc.uid;
+    if (this.fs) return this.fs.collection("ratings").doc(id).set(doc);
+    const arr = this._local("ratings").filter(
+      (r) => !(r.photoId === doc.photoId && r.uid === doc.uid),
+    );
+    arr.push(doc);
+    return this._save("ratings", arr);
+  },
+
   // 코멘트 (photos와 따로 comments 모음에 저장)
   commentsFor(photoId) {
     if (this.fs) {
@@ -1799,7 +1953,10 @@ function onDown(e) {
     curStroke = [p];
   }
   // 점수 바 드래그
-  if (scene === "review" && inRect(p, L.slider)) {
+  if (
+    (scene === "review" || (scene === "detail" && rateOpen)) &&
+    inRect(p, L.slider)
+  ) {
     sliding = true;
     rating = sliderValue(L.slider, p.x);
   }

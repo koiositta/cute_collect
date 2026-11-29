@@ -25,7 +25,8 @@ const ASSETS = {
   mainBg: "assets/main_bg.jpg", // 메인 (작은 하트는 지우고 코드로 띄움)
   collectFrame: "assets/collect_overlay.png", // 카메라 화면 장식 (배경 투명)
   myBg: "assets/my_bg.jpg", // my 배경 (민트 칸은 코드로 그림)
-  friendsBg: "assets/friends_bg.jpg", // friends 배경 (랭킹 판 포함)
+  friendsBg: "assets/friends_bg.jpg", // friends 배경 (무늬 + 제목)
+  rankLayer: "assets/rank_layer.png", // 랭킹 판 + 하트 + 1st·2nd·3rd (살짝 스크롤됨)
   howtoCard: "assets/howto_card.png", // how to use 안내문
   heartSmall: "assets/heart_small.png", // 떠다니는 작은 하트
   heartMask: "assets/heart_mask.png", // 랭킹 하트 모양 (사진 자르는 틀)
@@ -208,6 +209,7 @@ let uploading = false;
 let detailItem = null;
 let detailFrom = "my";
 let delArmed = false;
+let userNames = {}; // 사람 id → 지금 닉네임 (닉네임을 바꾸면 예전 사진·코멘트에도 새 이름이 보여요)
 let ratings = {}; // 사진 id → 친구들이 매긴 점수 목록
 let rateOpen = false; // 친구 사진에 점수 매기는 창이 열려 있는지
 let comments = null; // 지금 보고 있는 사진의 코멘트 (null이면 불러오는 중)
@@ -257,6 +259,7 @@ function setup() {
   const cnv = createCanvas(windowWidth, windowHeight);
   fit();
   DB.init();
+  syncMyName();
   makeTintedHearts();
   makeFloaters();
   // 점수 서체 미리 불러오기
@@ -944,7 +947,7 @@ function openMy() {
   scrollY = 0;
   goto("my");
   const token = ++loadToken;
-  Promise.all([DB.photosByUser(ME.uid), loadRatings()])
+  Promise.all([DB.photosByUser(ME.uid), loadRatings(), loadUsers()])
     .then(([arr]) => {
       if (token !== loadToken) return;
       myItems = arr;
@@ -1022,10 +1025,10 @@ function openFriends() {
   scrollY = 0;
   goto("friends");
   const token = ++loadToken;
-  Promise.all([DB.recentPhotos(200), loadRatings()])
+  Promise.all([DB.recentPhotos(200), loadRatings(), loadUsers()])
     .then(([recent]) => {
       if (token !== loadToken) return;
-      friendItems = recent.filter((p) => p.uid !== ME.uid);
+      friendItems = recent; // 내 사진도 같이 보여요
       // 랭킹: 모두의 사진을 평균 점수 순으로
       rankItems = recent
         .slice()
@@ -1057,10 +1060,21 @@ function friendCard(i) {
   };
 }
 
+// 랭킹 판 이미지 위치 (대지 좌표)
+const RANK_LAYER = { x: 0, y: 380, w: 740, h: 2680, clipTop: 330 };
+
 function friendsMaxScroll() {
   const f = L.friends;
   const bottom = f.top + (friendCount() - 1) * f.gap + f.card.h + 160;
-  return Math.max(0, bottom - height / s);
+  return Math.max(0, bottom - height / s, rankMaxScroll());
+}
+
+// 랭킹은 판 끝(3rd 하트까지)이 화면에 다 보일 만큼만 살짝 스크롤
+function rankMaxScroll() {
+  return Math.max(0, RANK_LAYER.y + RANK_LAYER.h + 40 - height / s);
+}
+function rankOffset() {
+  return Math.min(scrollY, rankMaxScroll());
 }
 
 function drawFriends() {
@@ -1076,30 +1090,42 @@ function drawFriends() {
       photoCard(r, f.card.r, f.border, it);
       if (it) {
         scoreHeart(r.x + f.badge.dx, r.y + f.badge.dy, avgScore(it));
-        namePill(it.name, r.x + 18, r.y + 18, 78);
+        namePill(nameOf(it), r.x + 18, r.y + 18, 78);
       }
     }
   });
 
-  // 랭킹 (고정)
+  // 랭킹 (살짝 스크롤)
   const ctx = drawingContext;
-  rankItems.forEach((it, i) => {
-    const pos = f.rank[i];
-    const hp = heartPhoto(it);
-    const mw = SIZE.rankHeart.w,
-      mh = SIZE.rankHeart.h;
-    if (hp) ctx.drawImage(hp, pos.x, pos.y, mw, mh);
-    const lab = img["label" + (i + 1)];
-    if (lab)
-      image(
-        lab,
-        f.labels[i].x,
-        f.labels[i].y,
-        SIZE.labels[i].w,
-        SIZE.labels[i].h,
+  const ry = rankOffset();
+  clipRect({ x: 0, y: RANK_LAYER.clipTop, w: W, h: PAGE_H }, () => {
+    const rl = img.rankLayer;
+    if (rl)
+      image(rl, RANK_LAYER.x, RANK_LAYER.y - ry, RANK_LAYER.w, RANK_LAYER.h);
+    rankItems.forEach((it, i) => {
+      const pos = f.rank[i];
+      const hp = heartPhoto(it);
+      const mw = SIZE.rankHeart.w,
+        mh = SIZE.rankHeart.h;
+      if (hp) ctx.drawImage(hp, pos.x, pos.y - ry, mw, mh);
+      const lab = img["label" + (i + 1)];
+      if (lab)
+        image(
+          lab,
+          f.labels[i].x,
+          f.labels[i].y - ry,
+          SIZE.labels[i].w,
+          SIZE.labels[i].h,
+        );
+      scoreOutline(avgScore(it), pos.x + mw / 2, pos.y - ry + mh * 0.58, 96);
+      namePill(
+        nameOf(it),
+        pos.x + mw / 2 - 90,
+        pos.y - ry + mh * 0.68,
+        76,
+        true,
       );
-    scoreOutline(avgScore(it), pos.x + mw / 2, pos.y + mh * 0.58, 96);
-    namePill(it.name, pos.x + mw / 2 - 90, pos.y + mh * 0.68, 76, true);
+    });
   });
 
   if (friendItems === null) loadingDots(1090, 1300);
@@ -1118,7 +1144,7 @@ function tapFriends(p) {
     const pos = f.rank[i];
     const box = {
       x: pos.x,
-      y: pos.y,
+      y: pos.y - rankOffset(),
       w: SIZE.rankHeart.w,
       h: SIZE.rankHeart.h,
     };
@@ -1164,27 +1190,46 @@ function loadRatings() {
     .catch((err) => console.warn(err));
 }
 
+// 찍은 사람의 점수는 처음 매긴 점수 하나만 (자기 사진에 또 매긴 건 빼요)
+function othersRatings(it) {
+  const seen = new Set();
+  return (ratings[it.id] || []).filter((r) => {
+    if (r.uid === it.uid || r.name === it.name) return false;
+    const key = r.name || r.uid; // 한 사람(닉네임)당 하나만
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 function ratingCount(it) {
-  return 1 + (ratings[it.id] || []).filter((r) => r.uid !== it.uid).length;
+  return 1 + othersRatings(it).length;
 }
 
 function avgScore(it) {
-  const list = (ratings[it.id] || []).filter((r) => r.uid !== it.uid);
+  const list = othersRatings(it);
   const sum = list.reduce((a, r) => a + r.score, it.score);
   return Math.round(sum / (list.length + 1));
 }
 
+// 내 사진인지 (다른 폰에서 같은 닉네임으로 들어와도 내 사진으로 봄)
+function isMine(it) {
+  return it.uid === ME.uid || (!!ME.name && it.name === ME.name);
+}
+
 function myRatingOf(it) {
-  const r = (ratings[it.id] || []).find((r) => r.uid === ME.uid);
+  const r = (ratings[it.id] || []).find(
+    (r) => r.uid === ME.uid || (!!ME.name && r.name === ME.name),
+  );
   return r ? r.score : null;
 }
 
 function rateButton(it) {
   const b = RATE.btn;
-  const mine = myRatingOf(it);
+  const done = myRatingOf(it);
   stripePill(drawingContext, b.x, b.y, b.w, b.h);
   cuteText(
-    mine ? `rated ${mine} ♡` : "rate ♡",
+    done ? `rated ${done} ♡` : "rate ♡",
     b.x + b.w / 2,
     b.y + b.h / 2 + 3,
     52,
@@ -1193,12 +1238,17 @@ function rateButton(it) {
       stroke: null,
     },
   );
-  pressRect(b);
+  if (!done) pressRect(b);
 }
 
 function openRate() {
   if (!ME.name) {
     askName(() => openRate());
+    return;
+  }
+  if (isMine(detailItem)) return; // 내 사진에는 못 매겨요
+  if (myRatingOf(detailItem) !== null) {
+    toast("you already rated this ♡"); // 한 사람당 한 번만
     return;
   }
   rating = myRatingOf(detailItem) || DEFAULT_SCORE;
@@ -1210,7 +1260,7 @@ function drawRateBox(it) {
   noStroke();
   fill(253, 212, 242, 215);
   rect(-ox / s, -oy / s, width / s, height / s);
-  cuteText(`how cute is ${it.name || "this"}'s?`, W / 2, 1180, 84);
+  cuteText(`how cute is ${nameOf(it) || "this"}'s?`, W / 2, 1180, 84);
   scoreOutline(rating, W / 2, 1560, 300);
   scoreSlider(L.slider, rating);
   const b = RATE.send;
@@ -1234,7 +1284,10 @@ function drawRateBox(it) {
 
 function sendRating() {
   const it = detailItem;
-  if (!it) return;
+  if (!it || isMine(it) || myRatingOf(it) !== null) {
+    rateOpen = false;
+    return;
+  }
   const doc = {
     photoId: it.id,
     uid: ME.uid,
@@ -1292,11 +1345,11 @@ function drawDetail() {
       align: "right",
     });
   drawComments();
-  namePill(it.name, 90, 2080, 80);
+  namePill(nameOf(it), 90, 2080, 80);
   commentButton();
 
   const mine = it.uid === ME.uid;
-  if (!mine) rateButton(it);
+  if (!isMine(it)) rateButton(it);
   if (mine) {
     // 오른쪽 동그라미에 삭제 표시
     const r = L.bar.right;
@@ -1323,7 +1376,7 @@ function detailButtons() {
     { c: L.bar.left, fn: () => backFromDetail() },
     { r: COMMENT.btn, fn: () => writeComment() },
   ];
-  if (detailItem && detailItem.uid !== ME.uid)
+  if (detailItem && !isMine(detailItem))
     list.push({ r: RATE.btn, fn: () => openRate() });
   if (detailItem && detailItem.uid === ME.uid) {
     list.push({
@@ -1566,7 +1619,7 @@ function drawComments() {
   ctx.textBaseline = "middle";
   for (let i = list.length - 1; i >= 0; i--) {
     const c = list[i];
-    const name = (c.name || "?") + "  ";
+    const name = (nameOf(c) || "?") + "  ";
     ctx.font = `bold ${fs * 1.1}px ${FONT}`;
     const nw = ctx.measureText(name).width;
     ctx.font = `${fs}px ${FONT_TEXT}`;
@@ -1613,6 +1666,7 @@ const CSS_FONT =
   '"HelveticaNeue-CondensedBold", "Helvetica Neue", Helvetica, "Arial Narrow", Arial, sans-serif';
 
 function askBox({
+  title,
   placeholder,
   value = "",
   maxLen,
@@ -1620,6 +1674,7 @@ function askBox({
   button,
   done,
   required,
+  cancelable = true,
 }) {
   const wrap = document.createElement("div");
   Object.assign(wrap.style, {
@@ -1660,6 +1715,8 @@ function askBox({
     fontStretch: "condensed",
     color: "#FF0090",
     letterSpacing: "0.02em",
+    textAlign: "center",
+    padding: "0 24px",
   });
   const ok = document.createElement("button");
   ok.textContent = button;
@@ -1701,9 +1758,23 @@ function askBox({
   input.onkeydown = (e) => {
     if (e.key === "Enter") submit();
   };
+  if (title) {
+    const t = document.createElement("div");
+    t.textContent = title;
+    Object.assign(t.style, {
+      font: `700 40px ${CSS_FONT}`,
+      fontStretch: "condensed",
+      color: "#fff",
+      WebkitTextStroke: "1.5px #FF0090",
+      letterSpacing: "0.01em",
+      marginBottom: "4px",
+    });
+    wrap.append(t);
+  }
   wrap.append(input);
   if (hint) wrap.append(hintEl);
-  wrap.append(ok, cancel);
+  wrap.append(ok);
+  if (cancelable) wrap.append(cancel);
   document.body.appendChild(wrap);
   setTimeout(() => input.focus(), 50);
 }
@@ -1711,6 +1782,7 @@ function askBox({
 // 코멘트 입력
 function askText(placeholder, maxLen, done) {
   askBox({
+    title: "comment ♡",
     placeholder,
     maxLen,
     hint: "every comment ends with a ♡",
@@ -1720,22 +1792,67 @@ function askText(placeholder, maxLen, done) {
 }
 
 // 닉네임 입력
+// 닉네임 입력 (코멘트 창과 헷갈리지 않게 제목·안내를 따로)
 function askName(done) {
   askBox({
-    placeholder: "your nickname",
+    title: "nickname ♡",
+    placeholder: "ex. 리락이",
     value: ME.name || "",
     maxLen: 12,
-    hint: "friends will see this name ♡",
-    button: "OK ♡",
+    hint: done
+      ? "first, your nickname ♡"
+      : "welcome! friends will see this name ♡",
+    button: done ? "next ♡" : "start ♡",
     required: true,
+    cancelable: !!done, // 처음 켤 때는 닉네임을 꼭 정해야 해요
     done: (v) => {
       ME.name = v;
+      userNames[ME.uid] = v;
       try {
         localStorage.setItem("cc.name", v);
       } catch (e) {}
+      DB.saveUser(ME.uid, v).catch((err) => console.warn(err));
       done && done();
     },
   });
+}
+
+// 앱을 켤 때 닉네임 맞추기
+// · Firebase에 저장된 내 닉네임이 있으면 그걸 씀 (콘솔에서 고치면 폰에도 반영)
+// · 닉네임이 아예 없으면 처음 화면에서 바로 물어봄
+//   (코멘트·점수 도중에 닉네임 창이 떠서 헷갈리는 일이 없게)
+function syncMyName() {
+  DB.getUser(ME.uid)
+    .then((u) => {
+      if (u && u.name) {
+        ME.name = u.name;
+        userNames[ME.uid] = u.name;
+        try {
+          localStorage.setItem("cc.name", u.name);
+        } catch (e) {}
+      } else if (ME.name) {
+        DB.saveUser(ME.uid, ME.name).catch(() => {});
+      }
+    })
+    .catch(() => {})
+    .then(() => {
+      if (!ME.name) setTimeout(() => askName(), 600);
+    });
+}
+
+// 사람 id로 지금 닉네임 찾기 (없으면 저장할 때 쓴 이름)
+function nameOf(doc) {
+  if (!doc) return "";
+  if (doc.uid === ME.uid && ME.name) return ME.name;
+  return userNames[doc.uid] || doc.name || "";
+}
+
+function loadUsers() {
+  return DB.allUsers()
+    .then((arr) => {
+      for (const u of arr) if (u.uid && u.name) userNames[u.uid] = u.name;
+    })
+    .catch((err) => console.warn(err));
 }
 
 /* =========================================================
@@ -1836,6 +1953,36 @@ const DB = {
       "photos",
       this._local("photos").filter((p) => p.id !== id),
     );
+  },
+
+  // 닉네임 목록 (사람 id → 이름)
+  allUsers() {
+    if (this.fs)
+      return this.fs
+        .collection("users")
+        .get()
+        .then((snap) => snap.docs.map((d) => d.data()));
+    return Promise.resolve(this._local("users"));
+  },
+
+  getUser(uid) {
+    if (this.fs)
+      return this.fs
+        .collection("users")
+        .doc(uid)
+        .get()
+        .then((d) => (d.exists ? d.data() : null));
+    return Promise.resolve(
+      this._local("users").find((u) => u.uid === uid) || null,
+    );
+  },
+
+  saveUser(uid, name) {
+    const doc = { uid, name, t: Date.now() };
+    if (this.fs) return this.fs.collection("users").doc(uid).set(doc);
+    const arr = this._local("users").filter((u) => u.uid !== uid);
+    arr.push(doc);
+    return this._save("users", arr);
   },
 
   // 친구들이 매긴 점수 (사진 id + 사람 id 로 한 개씩)

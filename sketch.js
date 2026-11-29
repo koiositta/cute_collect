@@ -947,8 +947,9 @@ function openMy() {
   scrollY = 0;
   goto("my");
   const token = ++loadToken;
-  Promise.all([DB.photosByUser(ME.uid), loadRatings(), loadUsers()])
-    .then(([arr]) => {
+  Promise.all([loadRatings(), loadUsers()])
+    .then(() => DB.photosByMe(myUids(), ME.name))
+    .then((arr) => {
       if (token !== loadToken) return;
       myItems = arr;
       arr.forEach(loadThumb);
@@ -1212,9 +1213,19 @@ function avgScore(it) {
   return Math.round(sum / (list.length + 1));
 }
 
-// 내 사진인지 (다른 폰에서 같은 닉네임으로 들어와도 내 사진으로 봄)
+// 내 사진인지 (다른 폰·홈 화면 앱에서 같은 닉네임으로 들어와도 내 사진으로 봄)
 function isMine(it) {
-  return it.uid === ME.uid || (!!ME.name && it.name === ME.name);
+  if (it.uid === ME.uid) return true;
+  if (!ME.name) return false;
+  return it.name === ME.name || userNames[it.uid] === ME.name;
+}
+
+// 같은 닉네임을 쓰는 내 아이디들 (Safari·홈 화면 앱·다른 폰)
+function myUids() {
+  const ids = new Set([ME.uid]);
+  if (ME.name)
+    for (const uid in userNames) if (userNames[uid] === ME.name) ids.add(uid);
+  return [...ids];
 }
 
 function myRatingOf(it) {
@@ -1348,8 +1359,8 @@ function drawDetail() {
   namePill(nameOf(it), 90, 2080, 80);
   commentButton();
 
-  const mine = it.uid === ME.uid;
-  if (!isMine(it)) rateButton(it);
+  const mine = isMine(it);
+  if (!mine) rateButton(it);
   if (mine) {
     // 오른쪽 동그라미에 삭제 표시
     const r = L.bar.right;
@@ -1378,7 +1389,7 @@ function detailButtons() {
   ];
   if (detailItem && !isMine(detailItem))
     list.push({ r: RATE.btn, fn: () => openRate() });
-  if (detailItem && detailItem.uid === ME.uid) {
+  if (detailItem && isMine(detailItem)) {
     list.push({
       c: L.bar.right,
       fn: () => {
@@ -1998,6 +2009,33 @@ const DB = {
       this._local("photos")
         .filter((p) => p.uid === uid)
         .sort((a, b) => b.t - a.t),
+    );
+  },
+
+  // 내 사진: 내 아이디들 + 내 닉네임으로 올린 사진 모두 (겹치면 하나로)
+  photosByMe(uids, name) {
+    const merge = (lists) => {
+      const map = new Map();
+      for (const l of lists) for (const p of l) map.set(p.id, p);
+      return [...map.values()].sort((a, b) => b.t - a.t);
+    };
+    if (this.fs) {
+      const col = this.fs.collection("photos");
+      const qs = [];
+      for (let i = 0; i < uids.length; i += 10)
+        qs.push(col.where("uid", "in", uids.slice(i, i + 10)).get());
+      if (name) qs.push(col.where("name", "==", name).get());
+      return Promise.all(qs).then((snaps) =>
+        merge(
+          snaps.map((sn) => sn.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        ),
+      );
+    }
+    const all = this._local("photos");
+    return Promise.resolve(
+      merge([
+        all.filter((p) => uids.includes(p.uid) || (name && p.name === name)),
+      ]),
     );
   },
 

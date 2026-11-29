@@ -109,8 +109,8 @@ const LINE = {
   ui: 4,
 };
 const HOLD_MS = 900; // 손하트를 이만큼 유지하면 촬영
-const PHOTO_W = 600; // 저장 사진 크기 (카메라 칸 비율 3:4, Firestore 1MB 제한 안으로)
-const PHOTO_H = 802;
+const PHOTO_W = 600; // 저장 사진 너비 (높이는 폰 화면 비율대로, Firestore 1MB 제한 안으로)
+let PHOTO_H = 1067;
 const DEFAULT_SCORE = 50;
 const FLOATERS = 9; // 떠다니는 하트 개수
 
@@ -247,6 +247,8 @@ function setup() {
   DB.init();
   makeTintedHearts();
   makeFloaters();
+  // 점수 서체 미리 불러오기
+  if (document.fonts) document.fonts.load('100px "Pinyon Script"');
 
   const el = cnv.elt;
   el.addEventListener("pointerdown", onDown);
@@ -416,8 +418,12 @@ function drawHowto() {
 /* =========================================================
    collect (카메라)
    ========================================================= */
+// 카메라는 화면 전체에 꽉 차게 (디자인 좌표로 본 화면 전체 영역)
+function camView() {
+  return { x: -ox / s, y: -oy / s, w: width / s, h: height / s, r: 0 };
+}
 function drawCamera() {
-  const v = L.camera.view;
+  const v = camView();
 
   clipRound(v, () => {
     if (camReady) {
@@ -658,7 +664,7 @@ function drawVideo(r) {
 
 // 영상 좌표 → 디자인 좌표
 function mapKp(p) {
-  const v = L.camera.view;
+  const v = camView();
   let x = ((p.x - crop.sx) / crop.sw) * v.w;
   const y = ((p.y - crop.sy) / crop.sh) * v.h + v.y;
   if (facing === "user") x = v.w - x;
@@ -788,9 +794,10 @@ function takePhoto(mark) {
     toast("카메라 준비 중");
     return;
   }
-  const v = L.camera.view;
+  const v = camView();
   if (!updateCrop(v)) return;
 
+  PHOTO_H = Math.min(1400, Math.round((PHOTO_W * v.h) / v.w));
   const g = createGraphics(PHOTO_W, PHOTO_H);
   g.pixelDensity(1);
   const ctx = g.drawingContext;
@@ -840,7 +847,7 @@ function takePhoto(mark) {
    왼쪽 동그라미 = 다시 찍기, collect! = 저장
    ========================================================= */
 function drawReview() {
-  const v = L.camera.view;
+  const v = camView();
   clipRound(v, () => {
     if (photo) image(photo, v.x, v.y, v.w, v.h);
   });
@@ -1129,7 +1136,7 @@ function drawDetail() {
     goto("main");
     return;
   }
-  const v = L.camera.view;
+  const v = camView();
   const th = thumbs[it.id];
   clipRound(v, () => {
     noStroke();
@@ -1145,7 +1152,7 @@ function drawDetail() {
   fill(C.white);
   rect(c.x + 20, c.y + 45, c.w - 40, c.h - 90, 40);
   scoreOutline(it.score, c.x + c.w / 2, c.y + c.h / 2, 150);
-  namePill(it.name, v.x + 40, v.y + 40, 80);
+  namePill(it.name, 90, 2080, 80);
 
   const mine = it.uid === ME.uid;
   if (mine) {
@@ -1554,7 +1561,7 @@ function onDown(e) {
   const onBtn = currentButtons().some((b) => hitButton(p, b));
 
   // 카메라 화면에 하트 그리기 시작
-  if (scene === "camera" && camReady && !onBtn && inRect(p, L.camera.view)) {
+  if (scene === "camera" && camReady && !onBtn && inRect(p, camView())) {
     curStroke = [p];
   }
   // 점수 바 드래그
@@ -1775,19 +1782,21 @@ function sliderValue(r, x) {
   );
 }
 
-// 흰 글씨 + 분홍 테두리 숫자
+// 흰 글씨 + 얇은 분홍 테두리 숫자 (Pinyon Script 서체)
+// 테두리를 먼저 그리고 흰 글씨를 덮어서, 테두리가 바깥쪽으로만 얇게 보여요
 function scoreOutline(score, x, y, size) {
-  push();
-  textFont("Oswald");
-  textStyle(BOLD);
-  textAlign(CENTER, CENTER);
-  textSize(size);
-  stroke(C.pink);
-  strokeWeight(size * 0.14);
-  strokeJoin(ROUND);
-  fill(C.white);
-  text(score, x, y);
-  pop();
+  const ctx = drawingContext;
+  ctx.save();
+  ctx.font = `${size * 1.15}px "Pinyon Script", "Oswald", serif`;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = Math.max(4, size * 0.045); // 테두리 두께
+  ctx.strokeStyle = C.pink;
+  ctx.strokeText(String(score), x, y);
+  ctx.fillStyle = C.white;
+  ctx.fillText(String(score), x, y);
+  ctx.restore();
 }
 
 function scoreNumber(r, score) {

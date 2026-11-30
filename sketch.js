@@ -35,7 +35,14 @@ const ASSETS = {
   label3: "assets/label_3rd.png", // 3rd
   photoFrame: "assets/photo_frame.png", // 민트 사진 칸 테두리
   heartBadge: "assets/heart_badge.png", // friends 카드의 작은 점수 하트
+  sticker1: "assets/sticker_1.png", // 스티커들 (파일만 바꾸면 스티커도 바뀌어요)
+  sticker2: "assets/sticker_2.png",
+  sticker3: "assets/sticker_3.png",
+  sticker4: "assets/sticker_4.png",
+  sticker5: "assets/sticker_5.png",
+  sticker6: "assets/sticker_6.png",
 };
+const STICKER_COUNT = 6;
 
 /* ---------- 2. 레이아웃 (1449x2576 기준) ---------- */
 const L = {
@@ -214,6 +221,9 @@ let ratings = {}; // 사진 id → 친구들이 매긴 점수 목록
 let rateOpen = false; // 친구 사진에 점수 매기는 창이 열려 있는지
 let comments = null; // 지금 보고 있는 사진의 코멘트 (null이면 불러오는 중)
 let commentToken = 0;
+let stickers = {}; // 사진 id → 붙은 스티커 목록
+let stickerMode = false; // 스티커 고르는 중
+let stickerPick = 0; // 고른 스티커 번호 (1~6, 0이면 아직 안 고름)
 
 let howto = { state: "closed", t0: 0 }; // closed | opening | open | closing
 let floaters = [];
@@ -370,6 +380,8 @@ function goto(next) {
   heartPt = null;
   delArmed = false;
   rateOpen = false;
+  stickerMode = false;
+  stickerPick = 0;
   scrollVel = 0;
   howto.state = "closed";
   fit();
@@ -947,7 +959,7 @@ function openMy() {
   scrollY = 0;
   goto("my");
   const token = ++loadToken;
-  Promise.all([loadRatings(), loadUsers()])
+  Promise.all([loadRatings(), loadUsers(), loadStickers()])
     .then(() => DB.photosByMe(myUids(), ME.name))
     .then((arr) => {
       if (token !== loadToken) return;
@@ -1026,7 +1038,12 @@ function openFriends() {
   scrollY = 0;
   goto("friends");
   const token = ++loadToken;
-  Promise.all([DB.recentPhotos(200), loadRatings(), loadUsers()])
+  Promise.all([
+    DB.recentPhotos(200),
+    loadRatings(),
+    loadUsers(),
+    loadStickers(),
+  ])
     .then(([recent]) => {
       if (token !== loadToken) return;
       friendItems = recent; // 내 사진도 같이 보여요
@@ -1176,7 +1193,7 @@ function openDetail(it, from) {
    한 사람은 사진 하나에 한 번만 매길 수 있고, 다시 매기면 바뀌어요
    ========================================================= */
 const RATE = {
-  btn: { x: 610, y: 2075, w: 360, h: 92 }, // "rate ♡" 버튼
+  btn: { x: 545, y: 2075, w: 360, h: 92 }, // "rate ♡" 버튼
   send: { x: 474, y: 2240, w: 500, h: 130 }, // 점수 창의 send 버튼
   close: { x: 1300, y: 600, r: 70 }, // 점수 창 닫기 ✕
 };
@@ -1338,7 +1355,10 @@ function drawDetail() {
     noStroke();
     fill(C.mint);
     rect(v.x, v.y, v.w, v.h);
-    if (th) imageCover(th, v.x, v.y, v.w, v.h, 0);
+    if (th) {
+      imageCover(th, v.x, v.y, v.w, v.h, 0);
+      drawStickers(it, th, v);
+    }
   });
   drawAsset("collectFrame", { x: 0, y: 0, w: W, h: H }, () => {});
 
@@ -1356,7 +1376,8 @@ function drawDetail() {
       align: "right",
     });
   drawComments();
-  namePill(nameOf(it), 90, 2080, 80);
+  namePill(nameOf(it), W / 2 - 90, 440, 84, true);
+  stickerButton();
   commentButton();
 
   const mine = isMine(it);
@@ -1375,9 +1396,11 @@ function drawDetail() {
   pressCircle(L.bar.left);
   if (mine) pressCircle(L.bar.right);
   if (rateOpen) drawRateBox(it);
+  if (stickerMode) drawStickerTray();
 }
 
 function detailButtons() {
+  if (stickerMode) return stickerTrayButtons();
   if (rateOpen)
     return [
       { r: RATE.send, fn: () => sendRating() },
@@ -1386,6 +1409,7 @@ function detailButtons() {
   const list = [
     { c: L.bar.left, fn: () => backFromDetail() },
     { r: COMMENT.btn, fn: () => writeComment() },
+    { r: STICKER.btn, fn: () => openStickers() },
   ];
   if (detailItem && !isMine(detailItem))
     list.push({ r: RATE.btn, fn: () => openRate() });
@@ -1446,7 +1470,12 @@ function photoCard(r, radius, widths, it) {
     rect(r.x, r.y, r.w, r.h, radius);
   }
   const th = it && thumbs[it.id];
-  if (th) imageCover(th, r.x, r.y, r.w, r.h, radius);
+  if (th) {
+    imageCover(th, r.x, r.y, r.w, r.h, radius);
+    clipRound({ x: r.x, y: r.y, w: r.w, h: r.h, r: radius }, () =>
+      drawStickers(it, th, r),
+    );
+  }
 }
 
 // 하트 모양으로 자른 사진 (랭킹용)
@@ -1546,6 +1575,173 @@ function drawFloaters() {
 /* =========================================================
    이름 입력
    ========================================================= */
+/* =========================================================
+   스티커 : 사진 크게 보기 화면에서 붙이기
+   sticker♡ → 아래에서 스티커 고르기 → 사진을 한 번 톡 → 그 자리에 붙어요
+   위치·크기는 사진 기준으로 저장해서 friends·my 카드에도 같은 자리에 보여요
+   ========================================================= */
+const STICKER = {
+  btn: { x: 90, y: 2075, w: 360, h: 92 }, // "sticker♡" 버튼
+  size: 0.3, // 사진 너비 대비 스티커 너비 (0.3 = 30%)
+  tray: { x: 50, y: 2170, w: 1349, h: 330 }, // 아래 스티커 고르는 칸
+  close: { x: 1340, y: 2080, r: 62 }, // 닫기 ✕
+  placeBottom: 2050, // 이 위쪽 사진을 누르면 붙어요
+};
+
+function loadStickers() {
+  return DB.allStickers()
+    .then((arr) => {
+      stickers = {};
+      for (const st of arr)
+        (stickers[st.photoId] = stickers[st.photoId] || []).push(st);
+      for (const id in stickers) stickers[id].sort((a, b) => a.t - b.t);
+    })
+    .catch((err) => console.warn(err));
+}
+
+// 사진(im)이 rect 안에 꽉 차게(잘라서) 그려질 때의 위치 계산
+function coverMap(im, r) {
+  const k = Math.max(r.w / im.width, r.h / im.height);
+  return {
+    k,
+    sx: (im.width - r.w / k) / 2,
+    sy: (im.height - r.h / k) / 2,
+  };
+}
+
+// 사진 위에 붙은 스티커 그리기 (u, v = 사진 안 위치 0~1, size = 사진 너비 대비)
+function drawStickers(it, im, r) {
+  const list = stickers[it.id];
+  if (!list || !list.length) return;
+  const m = coverMap(im, r);
+  for (const st of list) {
+    const sImg = img["sticker" + st.sticker];
+    if (!sImg) continue;
+    const x = r.x + (st.u * im.width - m.sx) * m.k;
+    const y = r.y + (st.v * im.height - m.sy) * m.k;
+    const w = st.size * im.width * m.k;
+    const h = (w * sImg.height) / sImg.width;
+    push();
+    translate(x, y);
+    rotate(st.rot || 0);
+    image(sImg, -w / 2, -h / 2, w, h);
+    pop();
+  }
+}
+
+function stickerButton() {
+  const b = STICKER.btn;
+  stripePill(drawingContext, b.x, b.y, b.w, b.h);
+  cuteText("sticker♡", b.x + b.w / 2, b.y + b.h / 2 + 3, 52, {
+    fill: C.pink,
+    stroke: null,
+  });
+  pressRect(b);
+}
+
+function openStickers() {
+  if (!detailItem || !thumbs[detailItem.id]) return;
+  stickerMode = true;
+  stickerPick = 0;
+}
+
+function traySlot(i) {
+  const t = STICKER.tray;
+  const pad = 30;
+  const w = (t.w - pad * 2) / STICKER_COUNT;
+  return { x: t.x + pad + i * w, y: t.y + 25, w, h: t.h - 50 };
+}
+
+function drawStickerTray() {
+  const t = STICKER.tray;
+  const ctx = drawingContext;
+  // 아래쪽 버튼들을 살짝 가리기
+  noStroke();
+  fill(253, 212, 242, 225);
+  rect(-ox / s, STICKER.placeBottom - 20, width / s, height / s);
+  // 안내 글씨
+  cuteText(
+    stickerPick ? "now tap the photo♡" : "pick a sticker♡",
+    W / 2,
+    t.y - 90,
+    70,
+  );
+  // 고르는 칸
+  stripePill(ctx, t.x, t.y, t.w, t.h, 0.96);
+  for (let i = 0; i < STICKER_COUNT; i++) {
+    const sImg = img["sticker" + (i + 1)];
+    const r = traySlot(i);
+    if (stickerPick === i + 1) {
+      noStroke();
+      fill(255, 0, 144, 45);
+      rect(r.x + 6, r.y, r.w - 12, r.h, 40);
+    }
+    if (!sImg) continue;
+    const k = Math.min((r.w - 40) / sImg.width, (r.h - 40) / sImg.height);
+    const w = sImg.width * k,
+      h = sImg.height * k;
+    const bounce =
+      stickerPick === i + 1 ? 1.08 + 0.04 * Math.sin(millis() / 150) : 1;
+    push();
+    translate(r.x + r.w / 2, r.y + r.h / 2);
+    scale(bounce);
+    image(sImg, -w / 2, -h / 2, w, h);
+    pop();
+  }
+  // 닫기 ✕
+  const c = STICKER.close;
+  noStroke();
+  fill(C.pink);
+  circle(c.x, c.y, c.r * 1.6);
+  stroke(C.white);
+  strokeWeight(11);
+  strokeCap(ROUND);
+  line(c.x - 22, c.y - 22, c.x + 22, c.y + 22);
+  line(c.x + 22, c.y - 22, c.x - 22, c.y + 22);
+}
+
+function stickerTrayButtons() {
+  const list = [{ c: STICKER.close, fn: () => (stickerMode = false) }];
+  for (let i = 0; i < STICKER_COUNT; i++)
+    list.push({ r: traySlot(i), fn: () => (stickerPick = i + 1) });
+  return list;
+}
+
+function placeSticker(p) {
+  const it = detailItem;
+  const th = it && thumbs[it.id];
+  if (!th) return;
+  if (!stickerPick) {
+    toast("pick a sticker first♡");
+    return;
+  }
+  if (p.y > STICKER.placeBottom) return;
+  const v = camView();
+  const m = coverMap(th, v);
+  const u = (m.sx + (p.x - v.x) / m.k) / th.width;
+  const vv = (m.sy + (p.y - v.y) / m.k) / th.height;
+  const doc = {
+    photoId: it.id,
+    uid: ME.uid,
+    name: ME.name,
+    sticker: stickerPick,
+    u: constrain(u, 0, 1),
+    v: constrain(vv, 0, 1),
+    size: STICKER.size * random(0.9, 1.1),
+    rot: random(-0.25, 0.25),
+    t: Date.now(),
+  };
+  // 화면에 바로 붙이고 저장
+  (stickers[it.id] = stickers[it.id] || []).push(doc);
+  stickerMode = false;
+  stickerPick = 0;
+  toast("stuck♡");
+  DB.addSticker(doc).catch((err) => {
+    console.warn(err);
+    toast("sticker failed ✕");
+  });
+}
+
 /* =========================================================
    코멘트 : 사진 크게 보기 화면에서 달기
    무슨 말을 남겨도 끝에 ♡가 붙어요 (말을 예쁘게!)
@@ -2144,6 +2340,23 @@ const DB = {
     return this._save("ratings", arr);
   },
 
+  // 스티커 (photos와 따로 stickers 모음에 저장)
+  allStickers() {
+    if (this.fs)
+      return this.fs
+        .collection("stickers")
+        .get()
+        .then((snap) => snap.docs.map((d) => d.data()));
+    return Promise.resolve(this._local("stickers"));
+  },
+
+  addSticker(doc) {
+    if (this.fs) return this.fs.collection("stickers").add(doc);
+    const arr = this._local("stickers");
+    arr.push(doc);
+    return this._save("stickers", arr);
+  },
+
   // 코멘트 (photos와 따로 comments 모음에 저장)
   commentsFor(photoId) {
     if (this.fs) {
@@ -2307,6 +2520,7 @@ function onUp(e) {
       return;
     }
   }
+  if (scene === "detail" && stickerMode) placeSticker(p);
   if (scene === "my") tapMy(p);
   if (scene === "friends") tapFriends(p);
   if (

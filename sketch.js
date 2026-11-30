@@ -43,6 +43,8 @@ const ASSETS = {
   sticker6: "assets/sticker_6.png",
 };
 const STICKER_COUNT = 6;
+// 스티커별 크기 배율 (1 = 기본, 작을수록 작아져요)
+const STICKER_SCALE = { 1: 0.65, 5: 0.65 };
 
 /* ---------- 2. 레이아웃 (1449x2576 기준) ---------- */
 const L = {
@@ -1619,7 +1621,7 @@ function drawStickers(it, im, r) {
     if (!sImg) continue;
     const x = r.x + (st.u * im.width - m.sx) * m.k;
     const y = r.y + (st.v * im.height - m.sy) * m.k;
-    const w = st.size * im.width * m.k;
+    const w = st.size * (STICKER_SCALE[st.sticker] || 1) * im.width * m.k;
     const h = (w * sImg.height) / sImg.width;
     push();
     translate(x, y);
